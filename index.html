@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Juego de la Dama — Completo (IA, animación, sonido, online)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" role="application" aria-label="Juego de damas 3D">
+  <div class="board-wrap" id="boardWrap">
+    <div class="board3d" id="board3d" aria-hidden="false">
+      <div id="victoryOverlay" class="victory-overlay" aria-hidden="true">
+        <div class="victory-card">
+          <div id="victoryTitle" class="victory-title">¡Victoria!</div>
+          <div id="victorySub" class="victory-sub">Detalles...</div>
+        </div>
+      </div>
+      <div class="board tex-wood-dark" id="board" role="grid" aria-label="Tablero de damas"></div>
+      <!-- drag shadow -->
+      <div id="dragShadow" class="drag-shadow" style="display:none; "></div>
+    </div>
+  </div>
+  <div class="panel" style="margin-left: 100px !important; font-weight: bold;" role="region" aria-label="Controles">
+    <h2>Damas 3D — Erick (Mejorado)</h2>
+    <div class="row">
+      <button id="newBtn" class="primary" title="Nuevo juego">Nuevo juego</button>
+      <button id="undoBtn" title="Deshacer (u)">Deshacer</button>
+      <button id="saveBtn" title="Guardar en localStorage">Guardar</button>
+      <button id="loadBtn" title="Cargar última partida">Cargar</button>
+    </div>
+
+    <div class="row">
+      <label class="small">Jugar vs IA</label>
+      <select id="aiMode" style="background: orange;">
+        <option value="none">2 Jugadores</option>
+        <option value="ai-easy" class="textColor">IA — Fácil</option>
+        <option value="ai-hard" class="textColor">IA — Difícil</option>
+      </select>
+      <select id="aiSide" style="background: orange;">
+        <option value="black" class="textColor">Negras</option>
+        <option value="white" class="textColor">Blancas</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <label class="small">Mostrar movimientos</label>
+      <input type="checkbox" id="showMoves" checked />
+      <label style="margin-left:auto" class="muted">Sonidos</label>
+      <input type="checkbox" id="enableSound" checked />
+    </div>
+
+    <div class="row">
+      <label class="small">Estilo tablero</label>
+      <select id="textureSel" style="background: orange;">
+        <option value="tex-wood-light" class="textColor">Madera clara</option>
+        <option value="tex-wood-dark" selected class="textColor">Madera oscura</option>
+        <option value="tex-marble" class="textColor">Mármol</option>
+        <option value="tex-carbon" class="textColor">Carbon fiber</option>
+        <option value="tex-glass" class="textColor">Vidrio 3D</option>
+      </select>
+
+      <label style="margin-left:auto;" class="small">Vista</label>
+      <select id="viewSel" style="background: orange;">
+        <option value="rotated" class="textColor">3D Rotado</option>
+        <option value="plano"  class="textColor">3D Plano</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <label class="small">Resaltado</label>
+      <button id="toggleHighlights">Alternar</button>
+      <div style="margin-left:auto" class="replay-controls">
+        <button id="prevMove" title="Anterior">⟨</button>
+        <button id="playPause" title="Reproducir">▶</button>
+        <button id="nextMove" title="Siguiente">⟩</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <small>Turno:</small><div id="turnLabel" style="margin-left:8px;font-weight:700">Blancas</div>
+    </div>
+
+    <div class="row col">
+      <small>Registro:</small>
+      <div class="log" id="log" aria-live="polite"></div>
+      <div class="history" id="history"></div>
+    </div>
+
+    <p style="margin-top:10px;font-size:13px;opacity:.9;">Controles: Arrastra una ficha y suéltala. Soporta múltiples capturas. Teclas: <strong>U</strong> = deshacer.</p>
+  </div>
+</div>
+
+<!-- crown svg inline -->
+<svg width="0" height="0" style="position:absolute;"><defs><g id="crownSVG"><svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M4 48 L12 20 L24 36 L32 20 L40 36 L52 20 L60 48 Z" fill="#ffd24d" stroke="#e6b800" stroke-width="1.2"/></svg></g></defs></svg>
+<script>
+/* ================= CONFIG & STATE ================ */
+const SIZE = 8;
+const boardEl = document.getElementById('board');
+const board3d = document.getElementById('board3d');
+const boardWrap = document.getElementById('boardWrap');
+const dragShadow = document.getElementById('dragShadow');
+const newBtn = document.getElementById('newBtn');
+const undoBtn = document.getElementById('undoBtn');
+const saveBtn = document.getElementById('saveBtn');
+const loadBtn = document.getElementById('loadBtn');
+const aiModeSel = document.getElementById('aiMode');
+const aiSideSel = document.getElementById('aiSide');
+const showMoves = document.getElementById('showMoves');
+const turnLabel = document.getElementById('turnLabel');
+const logEl = document.getElementById('log');
+const historyEl = document.getElementById('history');
+const enableSound = document.getElementById('enableSound');
+const textureSel = document.getElementById('textureSel');
+const viewSel = document.getElementById('viewSel');
+const prevMoveBtn = document.getElementById('prevMove');
+const nextMoveBtn = document.getElementById('nextMove');
+const playPauseBtn = document.getElementById('playPause');
+const victoryOverlay = document.getElementById('victoryOverlay');
+const victoryTitle = document.getElementById('victoryTitle');
+const victorySub = document.getElementById('victorySub');
+
+let state = { board: [], turn: 'white', selected: null, history: [], moveList: [] };
+let aiMode = 'none';
+let aiSide = 'black';
+let aiThinking = false;
+let audioCtx = null;
+
+/* replay state */
+let replay = { index: -1, playing: false, steps: [] };
+
+/* ===== Helpers UI ===== */
+function log(msg){ const d = document.createElement('div'); d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`; logEl.prepend(d); }
+function addHistory(txt){ state.moveList.unshift(`${new Date().toLocaleTimeString()} — ${txt}`); renderHistory(); }
+function renderHistory(){ historyEl.innerHTML=''; state.moveList.slice(0,200).forEach(m=>{ const d=document.createElement('div'); d.textContent=m; historyEl.appendChild(d); }); }
+
+/* ===== Board helpers ===== */
+function emptyBoard(){ return Array(SIZE).fill(null).map(()=>Array(SIZE).fill(null)); }
+function cloneBoard(b){ return b.map(r=>r.map(c=>c?({color:c.color,king:c.king}):null)); }
+function inBounds(r,c){ return r>=0 && c>=0 && r<SIZE && c<SIZE; }
+
+/* ===== Initial setup ===== */
+function setupInitial(){
+  const b = emptyBoard();
+  for(let r=0;r<3;r++){
+    for(let c=0;c<SIZE;c++) if((r+c)%2==1) b[r][c] = {color:'black',king:false};
+  }
+  for(let r=5;r<8;r++){
+    for(let c=0;c<SIZE;c++) if((r+c)%2==1) b[r][c] = {color:'white',king:false};
+  }
+  return b;
+}
+
+/* ===== Move generation (multi-jumps incl.) ===== */
+function generateMoves(board, color){
+  const nonCaps = [];
+  const captureMoves = [];
+  const dirs = [[1,1],[1,-1],[-1,1],[-1,-1]];
+
+  // simple moves (kings any diagonal, men forward only)
+  for(let r=0;r<SIZE;r++){
+    for(let c=0;c<SIZE;c++){
+      const p = board[r][c]; if(!p || p.color!==color) continue;
+      const forward = (p.color==='white')?-1:1;
+      const allowed = p.king ? dirs : [[forward,1],[forward,-1]];
+      for(const d of allowed){
+        const r1=r+d[0], c1=c+d[1];
+        if(inBounds(r1,c1) && !board[r1][c1]) nonCaps.push({from:[r,c],to:[r1,c1],captures:[]});
+      }
+    }
+  }
+
+  // capture recursion
+  function extendCaptures(b, start, cur, capturedSoFar, pieceColor, pieceKing){
+    let found=false;
+    const allowed = pieceKing ? dirs : (pieceColor==='white'? [[-1,1],[-1,-1]]: [[1,1],[1,-1]]);
+    for(const d of allowed){
+      const r1 = cur[0] + d[0], c1 = cur[1] + d[1];
+      const r2 = cur[0] + 2*d[0], c2 = cur[1] + 2*d[1];
+      if(inBounds(r2,c2) && b[r1] && b[r1][c1] && b[r1][c1].color !== pieceColor && !b[r2][c2]){
+        found = true;
+        const nb = cloneBoard(b);
+        nb[r2][c2] = nb[cur[0]][cur[1]];
+        nb[cur[0]][cur[1]] = null;
+        nb[r1][c1] = null;
+        const becomesKing = (nb[r2][c2] && ((nb[r2][c2].color==='white' && r2===0) || (nb[r2][c2].color==='black' && r2===SIZE-1)));
+        extendCaptures(nb, start, [r2,c2], capturedSoFar.concat([[r1,c1]]), pieceColor, pieceKing || becomesKing);
+      }
+    }
+    if(!found && capturedSoFar.length>0){
+      captureMoves.push({from:start,to:cur,captures:capturedSoFar});
+    }
+  }
+
+  for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
+    const p = board[r][c]; if(!p || p.color!==color) continue;
+    extendCaptures(cloneBoard(board), [r,c], [r,c], [], p.color, p.king);
+  }
+
+  if(captureMoves.length>0) return captureMoves;
+  return nonCaps;
+}
+
+/* Apply move (immutable) */
+function applyMove(board, move){
+  const b = cloneBoard(board);
+  const f = move.from, t = move.to;
+  b[t[0]][t[1]] = b[f[0]][f[1]];
+  b[f[0]][f[1]] = null;
+  if(move.captures) for(const c of move.captures) b[c[0]][c[1]] = null;
+  // promotion
+  if(b[t[0]][t[1]]){
+    if((b[t[0]][t[1]].color==='white' && t[0]===0) || (b[t[0]][t[1]].color==='black' && t[0]===SIZE-1)){
+      b[t[0]][t[1]].king = true;
+    }
+  }
+  return b;
+}
+
+/* ========== RENDER ========== */
+function render(){
+  boardEl.innerHTML = '';
+  const b = state.board;
+  for(let r=0;r<SIZE;r++){
+    for(let c=0;c<SIZE;c++){
+      const cell = document.createElement('div');
+      cell.className = 'cell ' + (((r+c)%2) ? 'dark' : 'light');
+      cell.dataset.r = r; cell.dataset.c = c;
+      const coord = document.createElement('div'); coord.className='coord'; coord.textContent = `${String.fromCharCode(97+c)}${SIZE-r}`; cell.appendChild(coord);
+      cell.addEventListener('pointerdown', (ev)=> onCellPointerDown(ev, r, c));
+      const p = b[r][c];
+      if(p){
+        const piece = document.createElement('div');
+        piece.className = 'piece' + (p.color==='white' ? ' white' : '') + (p.color==='black' ? ' black' : '') + (p.king ? ' king' : '');
+        piece.dataset.r = r; piece.dataset.c = c; piece.dataset.color = p.color;
+        const disc = document.createElement('div'); disc.className='disc';
+        const label = document.createElement('div'); label.className='label'; label.textContent = p.color==='white'?'W':'B';
+        piece.appendChild(disc); piece.appendChild(label);
+
+        if(p.king){
+          const crown = document.createElement('div'); crown.className='crown';
+          crown.innerHTML = `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M4 48 L12 20 L24 36 L32 20 L40 36 L52 20 L60 48 Z" fill="#ffd24d" stroke="#e6b800" stroke-width="1.2"/></svg>`;
+          piece.appendChild(crown);
+          // add glow class occasionally (visual)
+          piece.classList.add('glow');
+        }
+
+        piece.style.touchAction = 'none';
+        piece.style.transform = 'translateZ(18px)';
+        piece.addEventListener('pointerdown', onPiecePointerDown);
+        cell.appendChild(piece);
+      }
+      boardEl.appendChild(cell);
+    }
+  }
+  updateTurnLabel();
+}
+
+/* update UI turn label */
+function updateTurnLabel(){ turnLabel.textContent = state.turn==='white' ? 'Blancas' : 'Negras'; }
+
+/* ===== Drag & dynamic shadow handling ===== */
+let dragging = null; // {el, origin, pointerId, startX, startY, origRect}
+function onPiecePointerDown(ev){
+  ev.preventDefault();
+  const el = ev.currentTarget;
+  const r = parseInt(el.dataset.r), c = parseInt(el.dataset.c);
+  const p = state.board[r][c];
+  if(!p || p.color !== state.turn) return;
+  try{ el.setPointerCapture(ev.pointerId); }catch(e){}
+  dragging = { el, origin:[r,c], pointerId: ev.pointerId, startX: ev.clientX, startY: ev.clientY, origRect: el.getBoundingClientRect() };
+  el.style.transition = 'none';
+  el.style.cursor = 'grabbing';
+  el.style.zIndex = 999;
+  el.style.transform = `translateZ(36px) scale(1.04)`;
+  document.addEventListener('pointermove', onDocumentPointerMove);
+  document.addEventListener('pointerup', onDocumentPointerUp);
+  highlightMovesForSelected([r,c]);
+  // show dynamic shadow
+  dragShadow.style.display = 'block';
+  positionDragShadow(ev.clientX, ev.clientY, dragging.origRect ? dragging.origRect.width : 80);
+}
+
+function onDocumentPointerMove(ev){
+  if(!dragging || ev.pointerId !== dragging.pointerId) return;
+  const dx = ev.clientX - dragging.startX;
+  const dy = ev.clientY - dragging.startY;
+  dragging.el.style.transform = `translate(${dx}px, ${dy}px) translateZ(36px) scale(1.04)`;
+  positionDragShadow(ev.clientX, ev.clientY, dragging.origRect ? dragging.origRect.width : 80);
+}
+
+function positionDragShadow(clientX, clientY, pieceSize){
+  const wrapRect = boardWrap.getBoundingClientRect();
+  const x = clientX - wrapRect.left - pieceSize*0.33;
+  const y = clientY - wrapRect.top + pieceSize*0.36;
+  dragShadow.style.left = `${x}px`;
+  dragShadow.style.top = `${y}px`;
+  // scale shadow smaller if piece high, larger if low (here simply map distance)
+  const w = Math.max(36, pieceSize*0.6);
+  const h = Math.max(12, pieceSize*0.12);
+  dragShadow.style.width = `${w}px`;
+  dragShadow.style.height = `${h}px`;
+  dragShadow.style.opacity = '0.95';
+}
+
+function onDocumentPointerUp(ev){
+  if(!dragging || ev.pointerId !== dragging.pointerId) return;
+  const dropEl = document.elementFromPoint(ev.clientX, ev.clientY);
+  const cell = dropEl ? dropEl.closest('.cell') : null;
+  const from = dragging.origin;
+  dragging.el.style.transition = '';
+  dragging.el.style.cursor = 'grab';
+  dragging.el.style.zIndex = '';
+  try{ dragging.el.releasePointerCapture(dragging.pointerId); }catch(e){}
+  document.removeEventListener('pointermove', onDocumentPointerMove);
+  document.removeEventListener('pointerup', onDocumentPointerUp);
+  dragShadow.style.display = 'none';
+
+  const moves = generateMoves(state.board, state.turn).filter(m => m.from[0]===from[0] && m.from[1]===from[1]);
+  let chosen = null;
+  if(cell){
+    const r = parseInt(cell.dataset.r), c = parseInt(cell.dataset.c);
+    chosen = moves.find(m => m.to[0]===r && m.to[1]===c);
+  }
+  if(!chosen){
+    // snap back
+    dragging.el.style.transform = 'translateZ(18px)';
+    clearHighlights();
+    dragging = null;
+    return;
+  }
+
+  // animate move/capture sequence with visual effects
+  clearHighlights();
+  animateMoveSequenceMulti(dragging.el, from, chosen).then(()=> {
+    // record history for undo + replay frames (we store before and after)
+    state.history.push({ board: cloneBoard(state.board), turn: state.turn, move: chosen });
+    // For replay steps: push a snapshot object including move and before/after boards
+    replay.steps.push({before: cloneBoard(state.board), move: chosen});
+    // apply move to state.board
+    // but first, visually remove captured pieces with fade
+    if(chosen.captures && chosen.captures.length>0){
+      for(const cap of chosen.captures){
+        const midCell = document.querySelector(`.cell[data-r='${cap[0]}'][data-c='${cap[1]}']`);
+        if(midCell){
+          const p = midCell.querySelector('.piece');
+          if(p){ p.classList.add('fadeout'); }
+        }
+      }
+    }
+    setTimeout(()=>{
+      state.board = applyMove(state.board, chosen);
+      addHistory(`${state.turn} movió ${coord(from)} → ${coord(chosen.to)}${chosen.captures && chosen.captures.length>0 ? ' (captura)' : ''}`);
+      // play sounds
+      playSound(chosen.captures && chosen.captures.length>0 ? 'capture':'move');
+      // check chain captures possible: if yes, keep same player's turn and selection
+      if(chosen.captures && chosen.captures.length>0){
+        const landing = chosen.to;
+        const further = generateMoves(state.board, state.turn).filter(m => m.from[0]===landing[0] && m.from[1]===landing[1] && m.captures.length>0);
+        if(further.length>0){
+          state.selected = [landing[0], landing[1]];
+          render(); highlightMovesForSelected(state.selected);
+          dragging = null;
+          saveAuto();
+          return;
+        }
+      }
+      // switch turn
+      state.selected = null;
+      state.turn = (state.turn==='white') ? 'black' : 'white';
+      render();
+      saveAuto();
+      checkGameOver();
+      // AI turn if enabled
+      if(aiMode !== 'none' && state.turn === aiSide && !aiThinking) runAI();
+      dragging = null;
+    }, 340);
+  }).catch(e=>{ console.error(e); dragging=null; render(); });
+}
+
+/* animate move sequence visually (simple arc + step) */
+function animateMoveSequenceMulti(pieceEl, from, move){
+  return new Promise(async (resolve) => {
+    if(!move.captures || move.captures.length===0){
+      const frCell = document.querySelector(`.cell[data-r='${from[0]}'][data-c='${from[1]}']`);
+      const toCell = document.querySelector(`.cell[data-r='${move.to[0]}'][data-c='${move.to[1]}']`);
+      const start = frCell.getBoundingClientRect();
+      const end = toCell.getBoundingClientRect();
+      const dx = end.left - start.left, dy = end.top - start.top;
+      pieceEl.style.transition = 'transform 0.32s cubic-bezier(.2,.9,.2,1)';
+      pieceEl.style.transform = `translate(${dx}px, ${dy}px) translateZ(36px)`;
+      setTimeout(()=>{ pieceEl.style.transition=''; pieceEl.style.transform = 'translateZ(18px)'; resolve(); }, 360);
+      return;
+    }
+    // capture chain: animate step by step
+    const path = [];
+    let cur = from.slice();
+    for(const cap of move.captures){
+      const mid = cap;
+      const lr = mid[0] + (mid[0] - cur[0]);
+      const lc = mid[1] + (mid[1] - cur[1]);
+      path.push({mid: mid.slice(), land: [lr, lc]});
+      cur = [lr, lc];
+    }
+    const startCell = document.querySelector(`.cell[data-r='${from[0]}'][data-c='${from[1]}']`);
+    const startRect = startCell.getBoundingClientRect();
+    for(const step of path){
+      const midCell = document.querySelector(`.cell[data-r='${step.mid[0]}'][data-c='${step.mid[1]}']`);
+      const landCell = document.querySelector(`.cell[data-r='${step.land[0]}'][data-c='${step.land[1]}']`);
+      if(!midCell || !landCell) continue;
+      const midRect = midCell.getBoundingClientRect();
+      const landRect = landCell.getBoundingClientRect();
+      const dx = midRect.left - startRect.left;
+      const dy = midRect.top - startRect.top;
+      pieceEl.style.transition = 'transform 0.22s ease-out';
+      pieceEl.style.transform = `translate(${dx}px, ${dy}px) translateZ(48px) scale(1.06)`;
+      await wait(260);
+      const capturedEl = midCell.querySelector('.piece');
+      if(capturedEl) capturedEl.classList.add('ghost');
+      const dx2 = landRect.left - startRect.left;
+      const dy2 = landRect.top - startRect.top;
+      pieceEl.style.transition = 'transform 0.22s ease-in';
+      pieceEl.style.transform = `translate(${dx2}px, ${dy2}px) translateZ(36px) scale(1.02)`;
+      // small bounce
+      await wait(280);
+    }
+    pieceEl.style.transition = '';
+    pieceEl.style.transform = 'translateZ(18px)';
+    await wait(80);
+    resolve();
+  });
+}
+function wait(ms){ return new Promise(r=>setTimeout(r, ms)); }
+
+/* ===== click to select (accessibility) ===== */
+function onCellPointerDown(ev, r, c){
+  if(!showMoves.checked) return;
+  const p = state.board[r][c];
+  if(p && p.color===state.turn){
+    state.selected = [r,c];
+    render();
+    highlightMovesForSelected(state.selected);
+  } else if(state.selected){
+    const moves = generateMoves(state.board, state.turn);
+    const chosen = moves.find(m => m.from[0]===state.selected[0] && m.from[1]===state.selected[1] && m.to[0]===r && m.to[1]===c);
+    if(chosen){
+      state.history.push({ board: cloneBoard(state.board), turn: state.turn, move: chosen });
+      replay.steps.push({before: cloneBoard(state.board), move: chosen});
+      state.board = applyMove(state.board, chosen);
+      addHistory(`${state.turn} movió ${coord(state.selected)} → ${coord(chosen.to)}${chosen.captures && chosen.captures.length>0 ? ' (captura)' : ''}`);
+      if(chosen.captures && chosen.captures.length>0){
+        const landing = chosen.to;
+        const further = generateMoves(state.board, state.turn).filter(m => m.from[0]===landing[0] && m.from[1]===landing[1] && m.captures.length>0);
+        if(further.length>0){
+          state.selected = [landing[0], landing[1]];
+          render(); highlightMovesForSelected(state.selected); saveAuto(); return;
+        }
+      }
+      state.selected = null;
+      state.turn = (state.turn==='white')? 'black' : 'white';
+      render();
+      saveAuto();
+      checkGameOver();
+      if(aiMode !== 'none' && state.turn === aiSide && !aiThinking) runAI();
+    } else {
+      state.selected = null; render();
+    }
+  }
+}
+
+/* coordinate helper */
+function coord(p){ return `${String.fromCharCode(97+p[1])}${SIZE-p[0]}`; }
+
+/* ===== Undo ===== */
+undoBtn.addEventListener('click', ()=>{
+  if(state.history.length===0) return;
+  const last = state.history.pop();
+  state.board = last.board;
+  state.turn = last.turn;
+  state.selected = null;
+  render();
+  log('Deshacer realizado');
+  addHistory('Deshacer');
+  saveAuto();
+});
+
+/* ===== AI (same as antes) ===== */
+function runAI(){
+  if(aiThinking) return;
+  aiThinking = true;
+  log('IA pensando...');
+  setTimeout(()=>{
+    const depth = aiMode === 'ai-easy' ? 2 : 4;
+    const move = minimaxRoot(state.board, aiSide, depth);
+    if(move){
+      state.history.push({ board: cloneBoard(state.board), turn: state.turn, move });
+      state.board = applyMove(state.board, move);
+      addHistory(`IA (${aiSide}) movió ${coord(move.from)} → ${coord(move.to)}`);
+      playSound('move');
+      if(move.captures && move.captures.length>0){
+        const newFrom = move.to;
+        const further = generateMoves(state.board, aiSide).filter(m=>m.from[0]===newFrom[0] && m.from[1]===newFrom[1] && m.captures.length>0);
+        if(further.length>0){ render(); log('IA continua captura...'); aiThinking = false; setTimeout(runAI, 240); return; } else playSound('capture');
+      }
+      state.turn = (state.turn==='white')? 'black' : 'white';
+      render();
+      log('IA movió');
+      saveAuto();
+      checkGameOver();
+    } else {
+      log('IA sin movimientos');
+    }
+    aiThinking = false;
+  }, 140);
+}
+function minimaxRoot(board, color, depth){
+  const moves = generateMoves(board, color);
+  if(moves.length===0) return null;
+  let best = null; let bestScore = -Infinity;
+  for(const m of moves){
+    const nb = applyMove(board, m);
+    const score = minimax(nb, depth-1, false, color);
+    if(score > bestScore){ bestScore = score; best = m; }
+  }
+  return best;
+}
+function minimax(board, depth, maximizingPlayer, aiColor){
+  const opp = aiColor === 'white' ? 'black' : 'white';
+  if(depth === 0) return evaluate(board, aiColor);
+  const colorTurn = maximizingPlayer ? aiColor : opp;
+  const moves = generateMoves(board, colorTurn);
+  if(moves.length === 0) return maximizingPlayer ? -9999 : 9999;
+  if(maximizingPlayer){
+    let best = -Infinity;
+    for(const m of moves){ const nb = applyMove(board, m); const v = minimax(nb, depth-1, false, aiColor); if(v > best) best = v; }
+    return best;
+  } else {
+    let best = Infinity;
+    for(const m of moves){ const nb = applyMove(board, m); const v = minimax(nb, depth-1, true, aiColor); if(v < best) best = v; }
+    return best;
+  }
+}
+function evaluate(board, color){
+  let score = 0;
+  for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++){
+    const p = board[r][c]; if(!p) continue;
+    const val = p.king ? 3.2 : 1;
+    const centerDist = Math.abs(3.5 - r) + Math.abs(3.5 - c);
+    const posBonus = (3.5 - centerDist) * 0.08;
+    score += (p.color === color ? (val + posBonus) : -(val + posBonus));
+  }
+  return score + (Math.random()*0.02 - 0.01);
+}
+
+/* ===== Check game over & victory animation ===== */
+function checkGameOver(){
+  const moves = generateMoves(state.board, state.turn);
+  if(moves.length === 0){
+    const winner = (state.turn === 'white') ? 'Negras' : 'Blancas';
+    log(`Juego terminado — ${winner} ganan (sin movimientos para ${state.turn})`);
+    showVictory(winner);
+  }
+}
+function showVictory(winner){
+  victoryTitle.textContent = `${winner} ganan`;
+  victorySub.textContent = `¡Buen juego!`;
+  victoryOverlay.classList.add('show');
+  victoryOverlay.style.pointerEvents = 'auto';
+  playSound('win');
+  // pulse board light of winner color
+  boardWrap.animate([
+    { boxShadow: '0 20px 50px rgba(0,0,0,.6)' },
+    { boxShadow: winner==='Blancas' ? '0 0 120px rgba(255,255,255,0.12)' : '0 0 120px rgba(0,0,0,0.6)' },
+    { boxShadow: '0 20px 50px rgba(0,0,0,.6)' }
+  ], { duration: 1600, iterations: 1 });
+  setTimeout(()=>{ victoryOverlay.classList.remove('show'); }, 4200);
+}
+
+/* ===== Persistence ===== */
+function saveAuto(){ try { localStorage.setItem('dames3d_state', JSON.stringify({ board: state.board, turn: state.turn, moveList: state.moveList })); } catch(e){} }
+function saveManual(){ try { localStorage.setItem('dames3d_state', JSON.stringify({ board: state.board, turn: state.turn, moveList: state.moveList })); log('Partida guardada'); } catch(e){ log('Error al guardar'); } }
+function loadAuto(){ try {
+    const s = localStorage.getItem('dames3d_state'); if(!s) { log('No hay partida guardada'); return false; }
+    const obj = JSON.parse(s);
+    state.board = obj.board || setupInitial();
+    state.turn = obj.turn || 'white';
+    state.moveList = obj.moveList || [];
+    state.selected = null;
+    state.history = [];
+    render(); renderHistory();
+    log('Partida cargada (auto)');
+    return true;
+  } catch(e){ log('Error al cargar'); return false; }
+}
+
+/* ===== Replay system (prev/play/next) ===== */
+prevMoveBtn.addEventListener('click', ()=> { replay.playing = false; playPauseBtn.textContent='▶'; stepReplay(-1); });
+nextMoveBtn.addEventListener('click', ()=> { replay.playing = false; playPauseBtn.textContent='▶'; stepReplay(1); });
+playPauseBtn.addEventListener('click', ()=>{
+  replay.playing = !replay.playing;
+  playPauseBtn.textContent = replay.playing ? '⏸' : '▶';
+  if(replay.playing) runReplayAutoplay();
+});
+function stepReplay(dir){
+  if(replay.steps.length===0){ log('No hay movimientos para reproducir'); return; }
+  replay.index = Math.max(-1, Math.min(replay.steps.length-1, replay.index + dir));
+  if(replay.index === -1){
+    state.board = setupInitial();
+    render(); return;
+  }
+  // apply moves from start to replay.index
+  let b = cloneBoard(replay.steps[0].before);
+  for(let i=0;i<=replay.index;i++){
+    b = applyMove(b, replay.steps[i].move);
+  }
+  state.board = b;
+  render();
+}
+async function runReplayAutoplay(){
+  if(!replay.playing) return;
+  for(let i = replay.index+1; i < replay.steps.length; i++){
+    if(!replay.playing) break;
+    stepReplay(1);
+    await wait(650);
+  }
+  replay.playing = false;
+  playPauseBtn.textContent = '▶';
+}
+
+/* ===== Sounds (WebAudio synth) ===== */
+function getAudioCtx(){ if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); return audioCtx; }
+function playTone(freq, duration=0.06, type='sine', gain=0.08){ if(!enableSound.checked) return; const ctx = getAudioCtx(); const o = ctx.createOscillator(); const g = ctx.createGain(); o.type = type; o.frequency.value = freq; g.gain.value = gain; o.connect(g); g.connect(ctx.destination); o.start(); g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration); o.stop(ctx.currentTime + duration + 0.02); }
+function playSound(kind){
+  if(!enableSound.checked) return;
+  if(kind === 'move'){ playTone(780, 0.06, 'sine', 0.04); }
+  if(kind === 'capture'){ playTone(420, 0.12, 'triangle', 0.08); playTone(860, 0.06, 'sine', 0.04); }
+  if(kind === 'win'){
+    const ctx = getAudioCtx();
+    // quick applause-like rhythm via noise burst (approximation)
+    const t0 = ctx.currentTime;
+    for(let i=0;i<6;i++){
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = 520 - i*20;
+      g.gain.value = 0.06*Math.max(0.6, Math.random());
+      o.connect(g); g.connect(ctx.destination);
+      o.start(t0 + i*0.06);
+      o.stop(t0 + i*0.06 + 0.12);
+    }
+  }
+}
+
+/* ===== UI wiring ===== */
+newBtn.addEventListener('click', ()=> reset());
+saveBtn.addEventListener('click', ()=> saveManual());
+loadBtn.addEventListener('click', ()=> loadAuto());
+aiModeSel.addEventListener('change', ()=>{ aiMode = aiModeSel.value; log('Modo IA: ' + aiMode); if(aiMode !== 'none' && state.turn === aiSide) runAI(); });
+aiSideSel.addEventListener('change', ()=>{ aiSide = aiSideSel.value; log('IA jugará como: ' + aiSide); });
+window.addEventListener('keydown', (e)=>{ if(e.key.toLowerCase()==='u') undoBtn.click(); });
+
+textureSel.addEventListener('change', ()=>{
+  const cls = textureSel.value;
+  boardEl.className = `board ${cls}`;
+});
+viewSel.addEventListener('change', ()=>{
+  const v = viewSel.value;
+  if(v === 'plano') board3d.classList.add('plano'); else board3d.classList.remove('plano');
+});
+
+/* Prevent text selection while dragging */
+document.addEventListener('selectstart', e=>{ if(e.target.closest('.board')) e.preventDefault(); });
+
+/* ===== Init ===== */
+function reset(){
+  state.board = setupInitial();
+  state.turn = 'white';
+  state.selected = null;
+  state.history = [];
+  state.moveList = [];
+  aiMode = aiModeSel.value; aiSide = aiSideSel.value;
+  replay = { index: -1, playing: false, steps: [] };
+  // set board texture class initial
+  boardEl.className = `board ${textureSel.value}`;
+  if(viewSel.value === 'plano') board3d.classList.add('plano'); else board3d.classList.remove('plano');
+  render();
+  log('Juego nuevo');
+  addHistory('Nuevo juego iniciado');
+  saveAuto();
+}
+(function init(){ const loaded = loadAuto(); if(!loaded) reset(); aiMode = aiModeSel.value; aiSide = aiSideSel.value; })();
+setInterval(saveAuto, 2500);
+
+/* ===== Move highlighting ===== */
+function highlightMovesForSelected(pos){
+  clearHighlights();
+  if(!pos) return;
+  const moves = generateMoves(state.board, state.turn).filter(m => m.from[0]===pos[0] && m.from[1]===pos[1]);
+  for(const m of moves){
+    const r = m.to[0], c = m.to[1];
+    const cell = document.querySelector(`.cell[data-r='${r}'][data-c='${c}']`);
+    if(cell){
+      if(m.captures && m.captures.length>0) cell.classList.add('highlight-capture');
+      else cell.classList.add('highlight-move');
+    }
+  }
+  const selPiece = document.querySelector(`.piece[data-r='${pos[0]}'][data-c='${pos[1]}']`);
+  if(selPiece) selPiece.classList.add('selected-piece');
+}
+function clearHighlights(){ document.querySelectorAll('.cell').forEach(el=>el.classList.remove('highlight-move','highlight-capture')); document.querySelectorAll('.piece').forEach(p=>p.classList.remove('selected-piece')); }
+
+/* ===== Utilities ===== */
+function clearAllDragState(){
+  if(dragging){ try{ dragging.el.releasePointerCapture(dragging.pointerId);}catch(e){} dragging=null; }
+  dragShadow.style.display = 'none';
+  clearHighlights();
+}
+
+/* END OF SCRIPT */
+</script>
+</body>
+</html>
+
+
